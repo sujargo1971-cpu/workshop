@@ -15,7 +15,6 @@ import { DEFAULT_CHECKLIST, REGULATION_INFO, SLIDES_META } from './data/slidesDa
 import { SlideRenderer } from './components/SlideRenderer';
 import { ChecklistItem } from './components/SlidesPartTwo';
 import { SimulationState, getDefaultSimulation } from './components/BudgetSimulator';
-import { exportExactWorkshopPptx, exportWorkshopPptx } from './utils/exportPptx';
 
 const CHECKLIST_STORAGE_KEY = 'arkas-2027-sd-checklist-v2';
 const SIMULATION_STORAGE_KEY = 'arkas-2027-sd-simulation-v1';
@@ -163,6 +162,7 @@ export default function App() {
     setExportNote(null);
     setExportProgress(null);
     try {
+      const { exportExactWorkshopPptx, exportWorkshopPptx } = await import('./utils/exportPptx');
       if (exportMode === 'exact') {
         await exportExactWorkshopPptx(
           async (idx) => {
@@ -183,6 +183,7 @@ export default function App() {
       setTimeout(() => setExportNote(null), 5000);
     } catch {
       try {
+        const { exportWorkshopPptx } = await import('./utils/exportPptx');
         await exportWorkshopPptx(simulation, checklist);
         setExportNote(
           'Mode visual identik terkendala di peramban ini; file PPTX Editable dengan rumus live berhasil diunduh.'
