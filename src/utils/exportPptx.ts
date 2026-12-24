@@ -1,5 +1,7 @@
 import PptxGenJS from 'pptxgenjs';
+import { toPng } from 'html-to-image';
 import {
+  BUDGET_COMPONENTS_SD,
   DEFAULT_CHECKLIST,
   PASAL_60_ITEMS,
   REGULATION_INFO,
@@ -7,6 +9,8 @@ import {
   SLIDES_META,
   SlideMeta,
 } from '../data/slidesData';
+import { SimulationState, formatIDR, getDefaultSimulation } from '../components/BudgetSimulator';
+import { ChecklistItem } from '../components/SlidesPartTwo';
 
 const COLORS = {
   lapis: '102A43',
@@ -183,7 +187,209 @@ function addCard(
   });
 }
 
-export async function exportWorkshopPptx(): Promise<void> {
+function buildLiveSimulationSummary(simulation: SimulationState) {
+  const { schoolStatus, students, unitCost, allocations } = simulation;
+  const totalBudget = Math.max(0, students) * Math.max(0, unitCost);
+  const honorMax = schoolStatus === 'negeri' ? 20 : 40;
+  const totalPct = Object.values(allocations).reduce((acc, v) => acc + v, 0);
+
+  const rows: PptxGenJS.TableRow[] = [
+    [
+      { text: 'Komponen', options: { bold: true, fill: { color: COLORS.lapis }, color: COLORS.paper } },
+      { text: 'SNP', options: { bold: true, fill: { color: COLORS.lapis }, color: COLORS.paper } },
+      { text: 'Porsi', options: { bold: true, fill: { color: COLORS.lapis }, color: COLORS.paper, align: 'right' } },
+      { text: 'Rumus / Nominal (Rp)', options: { bold: true, fill: { color: COLORS.lapis }, color: COLORS.paper, align: 'right' } },
+      { text: 'Status Pasal 38', options: { bold: true, fill: { color: COLORS.lapis }, color: COLORS.paper } },
+    ],
+  ];
+
+  BUDGET_COMPONENTS_SD.forEach((c) => {
+    const pct = allocations[c.code] ?? 0;
+    const nominal = (totalBudget * pct) / 100;
+    let statusText = 'Fleksibel';
+    let statusColor = COLORS.muted;
+
+    if (c.code === 'b') {
+      statusText = pct >= 10 ? 'MEMENUHI (≥10%)' : 'KURANG (<10%)';
+      statusColor = pct >= 10 ? COLORS.forest : COLORS.crimsonDeep;
+    } else if (c.code === 'h') {
+      statusText = pct <= 20 ? 'AMAN (≤20%)' : 'MELEBIHI (>20%)';
+      statusColor = pct <= 20 ? COLORS.forest : COLORS.crimsonDeep;
+    } else if (c.code === 'l') {
+      statusText = pct <= honorMax ? `AMAN (≤${honorMax}%)` : `MELEBIHI (>${honorMax}%)`;
+      statusColor = pct <= honorMax ? COLORS.forest : COLORS.crimsonDeep;
+    }
+
+    rows.push([
+      { text: `${c.code}. ${c.shortLabel}`, options: { color: COLORS.ink } },
+      { text: c.snp.replace('SNP ', ''), options: { color: COLORS.muted } },
+      { text: `${pct}%`, options: { align: 'right', bold: c.code === 'b' || c.code === 'h' || c.code === 'l', color: COLORS.lapis } },
+      { text: formatIDR(nominal).replace('Rp', '').trim(), options: { align: 'right', color: COLORS.ink } },
+      { text: statusText, options: { bold: c.code === 'b' || c.code === 'h' || c.code === 'l', color: statusColor } },
+    ]);
+  });
+
+  rows.push([
+    { text: 'TOTAL ALOKASI', options: { bold: true, fill: { color: COLORS.paperWarm }, color: COLORS.lapis } },
+    { text: '8 SNP', options: { bold: true, fill: { color: COLORS.paperWarm }, color: COLORS.lapis } },
+    { text: `${totalPct}%`, options: { bold: true, fill: { color: COLORS.paperWarm }, color: totalPct === 100 ? COLORS.forest : COLORS.crimsonDeep, align: 'right' } },
+    { text: formatIDR((totalBudget * totalPct) / 100).replace('Rp', '').trim(), options: { bold: true, fill: { color: COLORS.paperWarm }, color: COLORS.lapis, align: 'right' } },
+    { text: totalPct === 100 ? 'SEIMBANG (100%)' : `SELISIH ${100 - totalPct}%`, options: { bold: true, fill: { color: COLORS.paperWarm }, color: totalPct === 100 ? COLORS.forest : COLORS.crimsonDeep } },
+  ]);
+
+  return { totalBudget, totalPct, honorMax, rows };
+}
+
+/**
+ * Pixel-identical 16:9 PPTX export using html-to-image on rendered DOM slide nodes.
+ * Guarantees exact typography, spacing, SVGs, colors, and math/formula symbols (≥, ≤, ×, ÷, →)
+ * across Microsoft PowerPoint, Google Slides, and WPS Office.
+ * Also appends 1 editable Appendix Formula Table slide with the user's live simulation figures.
+ */
+export async function exportExactWorkshopPptx(
+  getSlideElement: (index: number) => Promise<HTMLElement | null>,
+  simulation: SimulationState,
+  onProgress?: (current: number, total: number) => void
+): Promise<void> {
+  const pptx = new PptxGenJS();
+  pptx.layout = 'LAYOUT_WIDE'; // 13.333 x 7.5 in (16:9)
+  pptx.author = 'Sujargo, M.Pd — Insight Digital';
+  pptx.company = 'Insight Digital';
+  pptx.subject = REGULATION_INFO.title;
+  pptx.title = 'WORKSHOP PENYUSUNAN ARKAS 2027';
+
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    try {
+      await document.fonts.ready;
+    } catch {
+      // Proceed even if font readiness promise rejects
+    }
+  }
+
+  const total = SLIDES_META.length;
+
+  for (let i = 0; i < total; i++) {
+    const meta = SLIDES_META[i];
+    onProgress?.(i + 1, total);
+
+    const node = await getSlideElement(i);
+    if (!node) {
+      throw new Error(`Slide ${i + 1} gagal dirender untuk ekspor.`);
+    }
+
+    const bgHex =
+      meta.theme === 'dark' ? '#102A43' : meta.theme === 'alert' ? '#FDF6F3' : '#FBF9F5';
+
+    const dataUrl = await toPng(node, {
+      width: 1280,
+      height: 720,
+      pixelRatio: 1.5, // 1920x1080 Full HD crisp output
+      backgroundColor: bgHex,
+      cacheBust: false,
+      skipAutoScale: true,
+    });
+
+    const slide = pptx.addSlide();
+    slide.addImage({
+      data: dataUrl,
+      x: 0,
+      y: 0,
+      w: 13.333,
+      h: 7.5,
+    });
+    attachGuideNotes(slide, meta);
+  }
+
+  // Bonus editable Lampiran Rumus & Tabel Anggaran slide using the user's exact live simulation
+  const { totalBudget, honorMax, rows } = buildLiveSimulationSummary(simulation);
+  const statusLabel = simulation.schoolStatus === 'negeri' ? 'SD Negeri' : 'SD Swasta';
+  const appendixSlide = pptx.addSlide();
+  appendixSlide.background = { color: COLORS.paper };
+  appendixSlide.addShape('rect', { x: 0, y: 0, w: 13.333, h: 0.07, fill: { color: COLORS.lapis } });
+  appendixSlide.addText('LAMPIRAN · TABEL & RUMUS ANGGARAN (DAPAT DIEDIT)', {
+    x: 0.6,
+    y: 0.28,
+    w: 9.0,
+    h: 0.24,
+    fontFace: FONT_BODY,
+    fontSize: 9,
+    bold: true,
+    color: COLORS.bronze,
+    charSpacing: 1.1,
+  });
+  appendixSlide.addText(`Rekap Simulasi & Rumus ARKAS 2027 — ${statusLabel}`, {
+    x: 0.6,
+    y: 0.52,
+    w: 12.13,
+    h: 0.48,
+    fontFace: FONT_HEAD,
+    fontSize: 21,
+    bold: true,
+    color: COLORS.ink,
+  });
+  appendixSlide.addText(
+    `Rumus Pagu: ${simulation.students} siswa × ${formatIDR(simulation.unitCost)} = ${formatIDR(totalBudget)}   |   Rumus Komponen: Nominal = Pagu × (Persentase ÷ 100)   |   Batas Honor ${statusLabel}: ≤ ${honorMax}%`,
+    {
+      x: 0.6,
+      y: 1.04,
+      w: 12.13,
+      h: 0.34,
+      fontFace: FONT_BODY,
+      fontSize: 10,
+      bold: true,
+      color: COLORS.lapis,
+    }
+  );
+  appendixSlide.addShape('line', {
+    x: 0.6,
+    y: 1.44,
+    w: 12.13,
+    h: 0,
+    line: { color: COLORS.border, width: 0.75 },
+  });
+  appendixSlide.addTable(rows, {
+    x: 0.6,
+    y: 1.68,
+    w: 12.13,
+    h: 4.85,
+    fontFace: FONT_BODY,
+    fontSize: 10,
+    border: { color: COLORS.border, pt: 0.5 },
+    colW: [3.2, 2.15, 1.05, 2.73, 3.0],
+    valign: 'middle',
+  });
+  appendixSlide.addText(`Workshop Penyusunan ARKAS 2027  ·  ${REGULATION_INFO.signature}`, {
+    x: 0.6,
+    y: 7.04,
+    w: 10.5,
+    h: 0.28,
+    fontFace: FONT_BODY,
+    fontSize: 8.5,
+    italic: true,
+    color: COLORS.muted,
+  });
+  appendixSlide.addText('LAMPIRAN', {
+    x: 11.3,
+    y: 7.04,
+    w: 1.43,
+    h: 0.28,
+    fontFace: FONT_BODY,
+    fontSize: 8.5,
+    bold: true,
+    color: COLORS.muted,
+    align: 'right',
+  });
+  appendixSlide.addNotes(
+    `LAMPIRAN TABEL & RUMUS ANGGARAN (DAPAT DIEDIT)\nStatus: ${statusLabel}\nSiswa: ${simulation.students}\nSatuan Biaya: ${formatIDR(simulation.unitCost)}\nTotal Pagu = ${simulation.students} × ${formatIDR(simulation.unitCost)} = ${formatIDR(totalBudget)}\n\nSeluruh angka dapat disunting langsung di PowerPoint maupun disalin ke Excel/ARKAS.`
+  );
+
+  await pptx.writeFile({ fileName: 'Workshop_Penyusunan_ARKAS_2027_SD.pptx' });
+}
+
+export async function exportWorkshopPptx(
+  simulation: SimulationState = getDefaultSimulation('negeri'),
+  checklist: ChecklistItem[] = DEFAULT_CHECKLIST
+): Promise<void> {
   const pptx = new PptxGenJS();
   pptx.layout = 'LAYOUT_WIDE'; // 13.333 x 7.5 inches
   pptx.author = 'Sujargo, M.Pd — Insight Digital';
@@ -914,42 +1120,48 @@ export async function exportWorkshopPptx(): Promise<void> {
     s.addText('Halaman 24 · Permendikdasmen No. 8 Tahun 2025', { x: 9.18, y: 5.95, w: 3.27, h: 0.4, fontFace: FONT_BODY, fontSize: 9.5, color: 'FCA5A5' });
   }
 
-  // Slide 18: Contoh Simulasi Struktur Anggaran
+  // Slide 18: Contoh Simulasi Struktur Anggaran (menggunakan input & rumus live pengguna)
   {
     const m = SLIDES_META[17];
     const s = pptx.addSlide();
     decorateSlide(s, m, total);
-    s.addText('Contoh Simulasi: SD Negeri 180 Siswa × Rp940.000 = Rp169.200.000 (Tersinkron 8 SNP)', {
+    const { totalBudget, honorMax, rows } = buildLiveSimulationSummary(simulation);
+    const statusLabel = simulation.schoolStatus === 'negeri' ? 'SD Negeri' : 'SD Swasta';
+
+    s.addText(
+      `Simulasi Live: ${statusLabel} · ${simulation.students} Siswa × ${formatIDR(simulation.unitCost)} = ${formatIDR(totalBudget)} (Batas Honor ≤ ${honorMax}%)`,
+      {
+        x: 0.6,
+        y: 1.62,
+        w: 12.13,
+        h: 0.3,
+        fontFace: FONT_BODY,
+        fontSize: 10.5,
+        bold: true,
+        color: COLORS.lapis,
+      }
+    );
+    s.addTable(rows, {
       x: 0.6,
-      y: 1.65,
-      w: 12.13,
-      h: 0.3,
+      y: 2.02,
+      w: 7.75,
+      h: 4.55,
       fontFace: FONT_BODY,
-      fontSize: 11.5,
-      bold: true,
-      color: COLORS.lapis,
+      fontSize: 8.6,
+      border: { color: COLORS.border, pt: 0.5 },
+      colW: [1.95, 1.3, 0.68, 1.72, 2.1],
+      valign: 'middle',
     });
-    s.addTable(
-      [
-        [
-          { text: 'Komponen', options: { bold: true, fill: { color: COLORS.lapis }, color: COLORS.paper } },
-          { text: 'SNP', options: { bold: true, fill: { color: COLORS.lapis }, color: COLORS.paper } },
-          { text: 'Porsi', options: { bold: true, fill: { color: COLORS.lapis }, color: COLORS.paper, align: 'right' } },
-          { text: 'Nominal (Rp)', options: { bold: true, fill: { color: COLORS.lapis }, color: COLORS.paper, align: 'right' } },
-          { text: 'Status', options: { bold: true, fill: { color: COLORS.lapis }, color: COLORS.paper } },
-        ],
-        [{ text: 'a. PPDB' }, { text: 'Pengelolaan' }, { text: '3%', options: { align: 'right' } }, { text: '5.076.000', options: { align: 'right' } }, { text: 'Fleksibel' }],
-        [{ text: 'b. Perpustakaan' }, { text: 'Isi & SKL' }, { text: '15%', options: { align: 'right', bold: true, color: COLORS.bronze } }, { text: '25.380.000', options: { align: 'right' } }, { text: 'MEMENUHI (≥10%)' }],
-        [{ text: 'c. Pembelajaran & Ekskul' }, { text: 'Proses & SKL' }, { text: '20%', options: { align: 'right' } }, { text: '33.840.000', options: { align: 'right' } }, { text: 'Fleksibel' }],
-        [{ text: 'd. Asesmen & Evaluasi' }, { text: 'Penilaian' }, { text: '7%', options: { align: 'right' } }, { text: '11.844.000', options: { align: 'right' } }, { text: 'Fleksibel' }],
-        [{ text: 'e. Administrasi Sekolah' }, { text: 'Pengelolaan' }, { text: '8%', options: { align: 'right' } }, { text: '13.536.000', options: { align: 'right' } }, { text: 'Fleksibel' }],
-        [{ text: 'f. Profesi GTK' }, { text: 'PTK' }, { text: '6%', options: { align: 'right' } }, { text: '10.152.000', options: { align: 'right' } }, { text: 'Fleksibel' }],
-        [{ text: 'g. Daya & Jasa' }, { text: 'Pembiayaan' }, { text: '8%', options: { align: 'right' } }, { text: '13.536.000', options: { align: 'right' } }, { text: 'Fleksibel' }],
-        [{ text: 'h. Pemeliharaan Sarpras' }, { text: 'Sarpras' }, { text: '12%', options: { align: 'right', bold: true } }, { text: '20.304.000', options: { align: 'right' } }, { text: 'AMAN (≤20%)' }],
-        [{ text: 'i. Alat Multimedia TIK' }, { text: 'Sarpras/Proses' }, { text: '6%', options: { align: 'right' } }, { text: '10.152.000', options: { align: 'right' } }, { text: 'Fleksibel' }],
-        [{ text: 'l. Pembayaran Honor' }, { text: 'PTK/Pembiayaan' }, { text: '15%', options: { align: 'right', bold: true, color: COLORS.crimson } }, { text: '25.380.000', options: { align: 'right' } }, { text: 'AMAN (≤20%)' }],
-      ],
-      { x: 0.6, y: 2.05, w: 7.45, h: 4.5, fontFace: FONT_BODY, fontSize: 9.2, border: { color: COLORS.border, pt: 0.5 }, colW: [2.15, 1.35, 0.72, 1.38, 1.85], valign: 'middle' }
+
+    const bPct = simulation.allocations['b'] ?? 0;
+    const cPct = simulation.allocations['c'] ?? 0;
+    const lPct = simulation.allocations['l'] ?? 0;
+    const hPct = simulation.allocations['h'] ?? 0;
+    const otherPct = Math.max(
+      0,
+      Object.entries(simulation.allocations)
+        .filter(([k]) => !['b', 'c', 'l', 'h'].includes(k))
+        .reduce((acc, [, v]) => acc + v, 0)
     );
 
     s.addChart(
@@ -958,20 +1170,31 @@ export async function exportWorkshopPptx(): Promise<void> {
         {
           name: 'Proporsi',
           labels: ['Perpustakaan', 'Pembelajaran', 'Honor', 'Sarpras', 'Lainnya'],
-          values: [15, 20, 15, 12, 38],
+          values: [bPct, cPct, lPct, hPct, otherPct],
         },
       ],
       {
-        x: 8.3,
-        y: 2.05,
-        w: 4.4,
-        h: 4.3,
+        x: 8.55,
+        y: 2.02,
+        w: 4.18,
+        h: 4.25,
         chartColors: [COLORS.bronze, COLORS.forest, COLORS.crimson, COLORS.lapis, '64748B'],
         showLegend: true,
         legendPos: 'b',
         showPercent: true,
       }
     );
+    s.addText('Rumus: Nominal = Pagu × (Persentase ÷ 100)', {
+      x: 8.55,
+      y: 6.32,
+      w: 4.18,
+      h: 0.28,
+      fontFace: FONT_BODY,
+      fontSize: 8.5,
+      italic: true,
+      color: COLORS.muted,
+      align: 'center',
+    });
   }
 
   // Slide 19: Checklist & Penutup
@@ -982,7 +1205,7 @@ export async function exportWorkshopPptx(): Promise<void> {
     addCard(s, 0.6, 1.75, 7.1, 4.85, COLORS.paper, COLORS.paper);
     s.addText('Checklist Pra-Pengesahan ARKAS 2027', { x: 0.85, y: 1.98, w: 6.6, h: 0.35, fontFace: FONT_BODY, fontSize: 14, bold: true, color: COLORS.lapis });
     s.addText(
-      DEFAULT_CHECKLIST.map((c) => `☐  ${c.label}`).join('\n'),
+      checklist.map((c) => `${c.checked ? '☑' : '☐'}  ${c.label}`).join('\n'),
       { x: 0.85, y: 2.48, w: 6.6, h: 3.9, fontFace: FONT_BODY, fontSize: 10.6, color: COLORS.ink, lineSpacingMultiple: 1.38 }
     );
 

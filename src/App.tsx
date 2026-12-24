@@ -14,19 +14,36 @@ import {
 import { DEFAULT_CHECKLIST, REGULATION_INFO, SLIDES_META } from './data/slidesData';
 import { SlideRenderer } from './components/SlideRenderer';
 import { ChecklistItem } from './components/SlidesPartTwo';
-import { exportWorkshopPptx } from './utils/exportPptx';
+import { SimulationState, getDefaultSimulation } from './components/BudgetSimulator';
+import { exportExactWorkshopPptx, exportWorkshopPptx } from './utils/exportPptx';
 
 const CHECKLIST_STORAGE_KEY = 'arkas-2027-sd-checklist-v2';
+const SIMULATION_STORAGE_KEY = 'arkas-2027-sd-simulation-v1';
+
+type ExportMode = 'exact' | 'editable';
+
+const waitForPaint = () =>
+  new Promise<void>((resolve) => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        window.setTimeout(resolve, 40);
+      });
+    });
+  });
 
 export default function App() {
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [showGuide, setShowGuide] = useState<boolean>(true);
   const [showOverview, setShowOverview] = useState<boolean>(false);
+  const [exportMode, setExportMode] = useState<ExportMode>('exact');
   const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [exportProgress, setExportProgress] = useState<string | null>(null);
   const [exportNote, setExportNote] = useState<string | null>(null);
+  const [captureIndex, setCaptureIndex] = useState<number | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const captureNodeRef = useRef<HTMLDivElement | null>(null);
 
   const [checklist, setChecklist] = useState<ChecklistItem[]>(() => {
     try {
@@ -41,6 +58,21 @@ export default function App() {
     return DEFAULT_CHECKLIST;
   });
 
+  const [simulation, setSimulation] = useState<SimulationState>(() => {
+    try {
+      const saved = window.localStorage.getItem(SIMULATION_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as SimulationState;
+        if (parsed && typeof parsed.students === 'number' && parsed.allocations) {
+          return parsed;
+        }
+      }
+    } catch {
+      // Fallback to default simulation
+    }
+    return getDefaultSimulation('negeri');
+  });
+
   useEffect(() => {
     try {
       window.localStorage.setItem(CHECKLIST_STORAGE_KEY, JSON.stringify(checklist));
@@ -48,6 +80,14 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [checklist]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIMULATION_STORAGE_KEY, JSON.stringify(simulation));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [simulation]);
 
   const totalSlides = SLIDES_META.length;
   const activeSlide = SLIDES_META[currentIndex] ?? SLIDES_META[0];
@@ -121,13 +161,38 @@ export default function App() {
   const handleExportPptx = async () => {
     setIsExporting(true);
     setExportNote(null);
+    setExportProgress(null);
     try {
-      await exportWorkshopPptx();
-      setExportNote('File PPTX berhasil diunduh.');
-      setTimeout(() => setExportNote(null), 4000);
+      if (exportMode === 'exact') {
+        await exportExactWorkshopPptx(
+          async (idx) => {
+            setCaptureIndex(idx);
+            await waitForPaint();
+            return captureNodeRef.current;
+          },
+          simulation,
+          (cur, tot) => setExportProgress(`${cur} / ${tot}`)
+        );
+        setExportNote(
+          'PPTX Identik (19 slide visual persis + 1 lampiran tabel & rumus live) berhasil diunduh.'
+        );
+      } else {
+        await exportWorkshopPptx(simulation, checklist);
+        setExportNote('PPTX Editable (teks, grafik, & rumus simulasi live) berhasil diunduh.');
+      }
+      setTimeout(() => setExportNote(null), 5000);
     } catch {
-      setExportNote('Gagal membuat PPTX. Silakan gunakan Cetak PDF.');
+      try {
+        await exportWorkshopPptx(simulation, checklist);
+        setExportNote(
+          'Mode visual identik terkendala di peramban ini; file PPTX Editable dengan rumus live berhasil diunduh.'
+        );
+      } catch {
+        setExportNote('Gagal membuat PPTX. Silakan gunakan tombol Cetak PDF.');
+      }
     } finally {
+      setCaptureIndex(null);
+      setExportProgress(null);
       setIsExporting(false);
     }
   };
@@ -226,7 +291,13 @@ export default function App() {
               ) : (
                 <Download className="w-3.5 h-3.5" />
               )}
-              <span>{isExporting ? 'Menyiapkan...' : 'Unduh PPTX'}</span>
+              <span>
+                {isExporting
+                  ? exportProgress
+                    ? `Menyiapkan ${exportProgress}`
+                    : 'Menyiapkan...'
+                  : 'Unduh PPTX'}
+              </span>
             </button>
           </div>
         </header>
@@ -257,6 +328,8 @@ export default function App() {
                   checklist={checklist}
                   onToggleCheck={handleToggleCheck}
                   onResetChecklist={handleResetChecklist}
+                  simulation={simulation}
+                  onChangeSimulation={setSimulation}
                   onJumpTo={jumpTo}
                 />
               </div>
@@ -303,6 +376,38 @@ export default function App() {
 
               {/* Workspace Tools */}
               <div className="flex items-center gap-2 flex-wrap">
+                {/* Format PPTX Selector */}
+                <div
+                  className="flex items-center gap-0.5 p-0.5 bg-[#EAE5DC] rounded border border-[#1C1917]/10"
+                  role="group"
+                  aria-label="Mode format ekspor PPTX"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setExportMode('exact')}
+                    title="Format halaman, font, grafik, dan rumus dikunci 100% persis seperti tampilan web + lampiran tabel rumus"
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-xs transition-colors cursor-pointer whitespace-nowrap ${
+                      exportMode === 'exact'
+                        ? 'bg-[#102A43] text-[#FBF9F5]'
+                        : 'text-[#57534E] hover:text-[#1C1917]'
+                    }`}
+                  >
+                    PPTX Identik
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExportMode('editable')}
+                    title="Teks, tabel, dan grafik native PowerPoint yang dapat disunting bebas"
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-xs transition-colors cursor-pointer whitespace-nowrap ${
+                      exportMode === 'editable'
+                        ? 'bg-[#102A43] text-[#FBF9F5]'
+                        : 'text-[#57534E] hover:text-[#1C1917]'
+                    }`}
+                  >
+                    Editable
+                  </button>
+                </div>
+
                 <button
                   type="button"
                   onClick={() => setShowOverview(true)}
@@ -479,6 +584,34 @@ export default function App() {
         )}
       </div>
 
+      {/* Offscreen 1280x720 fixed 16:9 stage for pixel-identical PPTX capture */}
+      {captureIndex !== null && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'fixed',
+            left: '-10000px',
+            top: 0,
+            width: '1280px',
+            height: '720px',
+            overflow: 'hidden',
+            pointerEvents: 'none',
+            zIndex: -1,
+          }}
+        >
+          <div ref={captureNodeRef} style={{ width: '1280px', height: '720px' }}>
+            <SlideRenderer
+              index={captureIndex}
+              checklist={checklist}
+              onToggleCheck={handleToggleCheck}
+              onResetChecklist={handleResetChecklist}
+              simulation={simulation}
+              onChangeSimulation={setSimulation}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Dedicated Print / PDF Deck (hidden on screen, shown only during print) */}
       <div className="print-deck-only hidden">
         {SLIDES_META.map((s, idx) => (
@@ -488,6 +621,8 @@ export default function App() {
               checklist={checklist}
               onToggleCheck={handleToggleCheck}
               onResetChecklist={handleResetChecklist}
+              simulation={simulation}
+              onChangeSimulation={setSimulation}
             />
           </div>
         ))}

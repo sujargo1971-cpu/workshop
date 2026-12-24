@@ -18,7 +18,7 @@ import {
 import { PASAL_60_ITEMS, SlideMeta } from '../data/slidesData';
 import { SlideFrame } from './SlideFrame';
 import { SchoolMaintenanceSvg } from './SlideVisuals';
-import { BudgetSimulator } from './BudgetSimulator';
+import { BudgetSimulator, SimulationState } from './BudgetSimulator';
 
 interface SlideProps {
   meta: SlideMeta;
@@ -445,10 +445,15 @@ export const Slide16Pasal60B: React.FC<SlideProps> = ({ meta, totalSlides }) => 
   );
 };
 
-/** Slide 17: Simulasi Interaktif Struktur Anggaran ARKAS SD 2027 */
-export const Slide17Simulasi: React.FC<SlideProps> = ({ meta, totalSlides }) => (
+/** Slide 18: Simulasi Interaktif Struktur Anggaran ARKAS SD 2027 */
+export const Slide17Simulasi: React.FC<
+  SlideProps & {
+    simulation: SimulationState;
+    onChangeSimulation: (next: SimulationState) => void;
+  }
+> = ({ meta, totalSlides, simulation, onChangeSimulation }) => (
   <SlideFrame meta={meta} totalSlides={totalSlides}>
-    <BudgetSimulator />
+    <BudgetSimulator simulation={simulation} onChangeSimulation={onChangeSimulation} />
   </SlideFrame>
 );
 

@@ -25,11 +25,15 @@ import {
   Slide18ChecklistPenutup,
 } from './SlidesPartTwo';
 
+import { SimulationState } from './BudgetSimulator';
+
 interface SlideRendererProps {
   index: number;
   checklist: ChecklistItem[];
   onToggleCheck: (id: string) => void;
   onResetChecklist: () => void;
+  simulation: SimulationState;
+  onChangeSimulation: (next: SimulationState) => void;
   onJumpTo?: (index: number) => void;
 }
 
@@ -38,6 +42,8 @@ export const SlideRenderer: React.FC<SlideRendererProps> = ({
   checklist,
   onToggleCheck,
   onResetChecklist,
+  simulation,
+  onChangeSimulation,
   onJumpTo,
 }) => {
   const meta = SLIDES_META[index] ?? SLIDES_META[0];
@@ -79,7 +85,14 @@ export const SlideRenderer: React.FC<SlideRendererProps> = ({
     case 'pasal-60-b':
       return <Slide16Pasal60B meta={meta} totalSlides={totalSlides} />;
     case 'simulasi-anggaran':
-      return <Slide17Simulasi meta={meta} totalSlides={totalSlides} />;
+      return (
+        <Slide17Simulasi
+          meta={meta}
+          totalSlides={totalSlides}
+          simulation={simulation}
+          onChangeSimulation={onChangeSimulation}
+        />
+      );
     case 'checklist-penutup':
     default:
       return (
