@@ -1,0 +1,118 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Playfair Display", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-paper: #FBF9F5;
+  --color-paper-warm: #F4EFE6;
+  --color-limestone: #EAE5DC;
+  --color-ink: #1C1917;
+  --color-ink-muted: #57534E;
+  --color-lapis: #102A43;
+  --color-lapis-mid: #1E3A8A;
+  --color-bronze: #92400E;
+  --color-bronze-soft: #FEF3C7;
+  --color-crimson: #9A3412;
+  --color-crimson-deep: #7F1D1D;
+  --color-forest: #14532D;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: #EAE5DC;
+    color: #1C1917;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.slide-canvas {
+  aspect-ratio: 16 / 9;
+  container-type: inline-size;
+}
+
+/* Subtle custom scrollbars inside drawers and lists */
+.deck-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.deck-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.deck-scroll::-webkit-scrollbar-thumb {
+  background: rgba(28, 25, 23, 0.18);
+  border-radius: 3px;
+}
+
+/* Smooth slide entrance */
+@keyframes slideFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.slide-enter {
+  animation: slideFadeIn 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slide-enter {
+    animation: none;
+  }
+}
+
+/* Dedicated landscape PDF/Print layout: each slide prints on one full page */
+@media print {
+  @page {
+    size: 16in 9in;
+    margin: 0;
+  }
+
+  html,
+  body {
+    background: #FFFFFF !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-deck-only {
+    display: block !important;
+  }
+
+  .print-slide-page {
+    width: 16in;
+    height: 9in;
+    page-break-after: always;
+    break-after: page;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .print-slide-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+}

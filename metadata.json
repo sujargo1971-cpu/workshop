@@ -1,0 +1,6 @@
+{
+  "name": "Workshop Penyusunan ARKAS 2027",
+  "description": "Presentasi interaktif, infografis struktur anggaran, panduan visual setiap slide, dan ekspor PPTX berbasis Permendikdasmen Nomor 8 Tahun 2025 (halaman 33-38 dan Pasal 60 halaman 23-24) untuk tingkat Sekolah Dasar.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
